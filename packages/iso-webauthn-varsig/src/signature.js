@@ -55,31 +55,50 @@ function readDerInteger(bytes, offset) {
     throw new Error('Malformed DER signature: INTEGER runs past end')
   }
 
-  let value = bytes.subarray(start, end)
-  // DER integers are signed, so a leading 0x00 may be padding that keeps a
-  // high-bit-set value positive. Strip it.
-  while (value.length > 1 && value[0] === 0x00) {
-    value = value.subarray(1)
-  }
-
-  return [value, end]
+  // Returned as encoded. Normalisation belongs in toFixedWidth(), which can
+  // tell a legitimate DER padding byte from a malformed one; stripping leading
+  // zeroes here would silently accept both.
+  return [bytes.subarray(start, end), end]
 }
 
 /**
- * Left-pad to a fixed width, as P1363 requires.
+ * Convert one DER INTEGER to the fixed-width big-endian form P1363 requires.
  *
- * @param {Uint8Array} value
- * @param {number} width
+ * DER encodes integers minimally and as signed, so a component can arrive
+ * shorter than the curve width (leading zeroes dropped) or one byte longer
+ * (a 0x00 prepended to keep a high-bit-set value positive). Exactly those two
+ * deviations are legitimate; anything else is malformed.
+ *
+ * The previous version stripped every leading zero in a loop and padded back
+ * to width, which produced the right answer for well-formed input but also
+ * accepted input no authenticator should emit — several redundant 0x00 bytes,
+ * or a 33rd byte that is not sign padding. Modelled on SimpleWebAuthn's
+ * `toNormalizedBytes` (MIT), which is stricter for the same reason.
+ *
+ * @param {Uint8Array} value - The INTEGER's bytes, as encoded.
+ * @param {number} width - Curve component width, 32 for P-256.
+ * @returns {Uint8Array}
  */
-function padStart(value, width) {
-  if (value.length > width) {
-    throw new Error(
-      `Malformed DER signature: component is ${value.length} bytes, expected at most ${width}`
-    )
+function toFixedWidth(value, width) {
+  if (value.length === width) {
+    return value
   }
-  const padded = new Uint8Array(width)
-  padded.set(value, width - value.length)
-  return padded
+
+  if (value.length < width) {
+    const padded = new Uint8Array(width)
+    padded.set(value, width - value.length)
+    return padded
+  }
+
+  // One byte over is only valid as sign padding: a 0x00 whose sole purpose is
+  // to stop the next byte's high bit reading as negative.
+  if (value.length === width + 1 && value[0] === 0x00 && value[1] & 0x80) {
+    return value.subarray(1)
+  }
+
+  throw new Error(
+    `Malformed DER signature: component is ${value.length} bytes, expected ${width}`
+  )
 }
 
 /**
@@ -119,7 +138,7 @@ export function derToRawSignature(signature) {
   }
 
   const raw = new Uint8Array(P256_COORDINATE_BYTES * 2)
-  raw.set(padStart(r, P256_COORDINATE_BYTES), 0)
-  raw.set(padStart(s, P256_COORDINATE_BYTES), P256_COORDINATE_BYTES)
+  raw.set(toFixedWidth(r, P256_COORDINATE_BYTES), 0)
+  raw.set(toFixedWidth(s, P256_COORDINATE_BYTES), P256_COORDINATE_BYTES)
   return raw
 }

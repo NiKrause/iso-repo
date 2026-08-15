@@ -115,6 +115,69 @@ function rawToDer(raw) {
   return new Uint8Array([0x30, r.length + s.length, ...r, ...s])
 }
 
+describe('DER component normalisation', () => {
+  /** Build a DER SEQUENCE from two raw INTEGER byte strings. */
+  const der = (r, s) => {
+    const int = (v) => new Uint8Array([0x02, v.length, ...v])
+    const rr = int(r)
+    const ss = int(s)
+    return new Uint8Array([0x30, rr.length + ss.length, ...rr, ...ss])
+  }
+  const width = (n, fill) => new Uint8Array(n).fill(fill)
+
+  it('left-pads a component DER encoded shorter than the curve width', () => {
+    // DER drops leading zeroes, so a small r is legitimately under 32 bytes.
+    const raw = derToRawSignature(der(new Uint8Array([0x01]), width(32, 0x22)))
+
+    assert.strictEqual(raw.length, 64)
+    assert.deepStrictEqual(
+      raw.subarray(0, 32),
+      (() => {
+        const expected = new Uint8Array(32)
+        expected[31] = 0x01
+        return expected
+      })()
+    )
+  })
+
+  it('strips the sign-padding byte from a 33-byte component', () => {
+    // 0x00 followed by a high-bit-set byte is DER keeping the value positive.
+    const padded = new Uint8Array([0x00, 0x80, ...width(31, 0x33)])
+    const raw = derToRawSignature(der(padded, width(32, 0x44)))
+
+    assert.strictEqual(raw.length, 64)
+    assert.strictEqual(raw[0], 0x80)
+  })
+
+  it('rejects a 33-byte component whose leading zero is not sign padding', () => {
+    // High bit clear, so the 0x00 buys nothing and should never have been sent.
+    const bogus = new Uint8Array([0x00, 0x7f, ...width(31, 0x55)])
+
+    assert.throws(
+      () => derToRawSignature(der(bogus, width(32, 0x66))),
+      /component is 33 bytes/
+    )
+  })
+
+  it('rejects redundant leading zeroes', () => {
+    // The old loop stripped these and padded back, accepting input no
+    // authenticator emits.
+    const redundant = new Uint8Array([0x00, 0x00, 0x00, ...width(31, 0x77)])
+
+    assert.throws(
+      () => derToRawSignature(der(redundant, width(32, 0x88))),
+      /component is 34 bytes/
+    )
+  })
+
+  it('rejects a component wider than the curve allows', () => {
+    assert.throws(
+      () => derToRawSignature(der(width(40, 0x99), width(32, 0xaa))),
+      /component is 40 bytes/
+    )
+  })
+})
+
 describe('iso-webauthn-varsig crypto', () => {
   const origin = 'https://example.com'
   const rpId = 'example.com'
