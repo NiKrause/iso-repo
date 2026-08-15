@@ -94,4 +94,12 @@ returns `false` for every genuine signature.
 ## Notes
 
 - Ed25519 WebAuthn credentials are not supported on all platforms. If your authenticator does not return an Ed25519 key, you must fall back to P-256.
+- **Breaking change in v0.3.0**: the Ed25519 curve code was corrected. It was `0xed01` — the varint *encoding* of multicodec `0xed` used as if it were the code — so the encoder wrote `81 da 03` where the multicodec table says `ed 01`. Round-trips passed because the encoder and decoder shared the constant, but no other implementation could read it. **Ed25519 varsigs written by 0.2.x do not decode under 0.3.0.** P-256 is unaffected; its bytes are unchanged.
+
+  ```
+  Ed25519   0.2.1   3401 ed01 81da03 81
+            0.3.0   3401 ed01 ed01   8180
+  ```
+
 - **Breaking change in v0.2.0**: The wire format changed from v0.1.0. Encoded bytes from the old format are not compatible with this version. See [issue #1](https://github.com/NiKrause/iso-repo/issues/1) for details.
+- The WebAuthn varsig header is not settled upstream: `webauthn-varsig-header` is `TODO` in [ChainAgnostic/varsig#11](https://github.com/ChainAgnostic/varsig/pull/11), so the `0x300001` marker written here is a private-use codepoint chosen for this package. Another wire change is likely once that lands.
